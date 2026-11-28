@@ -31,34 +31,30 @@ jobs:
           export ARCH=arm64
           export SUBARCH=arm64
 
-          DEFCONFIG_LOADED=""
-
-          if [ -f "arch/arm64/configs/vendor/lime-perf_defconfig" ]; then
-            if make -j$(nproc --all) O=out ARCH=arm64 vendor/lime-perf_defconfig; then
-              DEFCONFIG_LOADED="1"
+          if [ ! -d "arch/arm64/configs" ]; then
+            SUB_SRC=$(find . -maxdepth 3 -type d -path "*/arch/arm64/configs" | head -n 1)
+            if [ -n "$SUB_SRC" ]; then
+              KERNEL_ROOT=$(dirname "$(dirname "$(dirname "$SUB_SRC")")")
+              cd "$KERNEL_ROOT"
+            else
+              git clone --depth=1 https://github.com/stormbreaker-project/kernel_poco_citrus.git kernel_src
+              cd kernel_src
             fi
           fi
 
-          if [ -z "$DEFCONFIG_LOADED" ] && [ -f "arch/arm64/configs/lime-perf_defconfig" ]; then
-            if make -j$(nproc --all) O=out ARCH=arm64 lime-perf_defconfig; then
-              DEFCONFIG_LOADED="1"
-            fi
-          fi
+          echo "$PWD" > /tmp/kernel_dir.txt
+          mkdir -p out
 
-          if [ -z "$DEFCONFIG_LOADED" ]; then
-            FOUND_CFG=$(find arch/arm64/configs -name "*lime*defconfig" -type f | head -n 1)
-            if [ -n "$FOUND_CFG" ]; then
-              REL_CFG="${FOUND_CFG#arch/arm64/configs/}"
-              echo "Memakai defconfig yang ditemukan: $REL_CFG"
-              make -j$(nproc --all) O=out ARCH=arm64 "$REL_CFG"
-              DEFCONFIG_LOADED="1"
-            fi
-          fi
-
-          if [ -z "$DEFCONFIG_LOADED" ]; then
-            echo "ERROR: Defconfig lime tidak ditemukan di arch/arm64/configs"
-            find arch/arm64/configs -maxdepth 3 -type f | sort
+          DEFCONFIG_FILE="arch/arm64/configs/vendor/lime-perf_defconfig"
+          if [ ! -f "$DEFCONFIG_FILE" ]; then
+            echo "File $DEFCONFIG_FILE tidak ditemukan di $PWD"
             exit 1
+          fi
+
+          if ! make -j$(nproc --all) O=out ARCH=arm64 vendor/lime-perf_defconfig; then
+            echo "Target vendor/lime-perf_defconfig gagal, memakai merge_config.sh..."
+            make -j$(nproc --all) O=out ARCH=arm64 allnoconfig
+            ARCH=arm64 scripts/kconfig/merge_config.sh -m -O out out/.config "$DEFCONFIG_FILE"
           fi
 
           # Nonaktifkan opsi upgrade firmware Focaltech jika ada
@@ -75,6 +71,7 @@ jobs:
 
       - name: Build Kernel
         run: |
+          cd "$(cat /tmp/kernel_dir.txt)"
           export ARCH=arm64
           export SUBARCH=arm64
           export KBUILD_BUILD_USER=builder
@@ -112,8 +109,9 @@ jobs:
       - name: Package Output Files
         if: always()
         run: |
+          KDIR=$(cat /tmp/kernel_dir.txt)
           mkdir -p artifacts_out
-          for f in out/arch/arm64/boot/Image.gz-dtb out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dtbo.img; do
+          for f in "$KDIR/out/arch/arm64/boot/Image.gz-dtb" "$KDIR/out/arch/arm64/boot/Image.gz" "$KDIR/out/arch/arm64/boot/dtbo.img"; do
             if [ -f "$f" ]; then
               cp -v "$f" artifacts_out/
             fi

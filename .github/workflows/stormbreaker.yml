@@ -26,7 +26,7 @@ jobs:
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi
 
-      - name: Prepare Defconfig and Fix Focaltech Firmware
+      - name: Prepare Defconfig & Enable Full FKM Options
         run: |
           export ARCH=arm64
           export SUBARCH=arm64
@@ -57,13 +57,39 @@ jobs:
             ARCH=arm64 scripts/kconfig/merge_config.sh -m -O out out/.config "$DEFCONFIG_FILE"
           fi
 
-          # Nonaktifkan opsi upgrade firmware Focaltech jika ada
-          for opt in $(grep -oiE 'CONFIG_[A-Z0-9_]*FOCALTECH[A-Z0-9_]*FIRMWARE[A-Z0-9_]*|CONFIG_[A-Z0-9_]*FIRMWARE[A-Z0-9_]*FOCALTECH[A-Z0-9_]*' out/.config 2>/dev/null | cut -d= -f1 | sort -u); do
-            scripts/config --file out/.config --disable "$opt"
+          # 1. Aktifkan SEMUA CPU Governor yang ada di Kconfig
+          for gov in $(grep -rhE '^\s*config\s+CPU_FREQ_GOV_[A-Z0-9_]+' drivers/cpufreq/ 2>/dev/null | awk '{print "CONFIG_"$2}' | sort -u); do
+            scripts/config --file out/.config --enable "$gov"
           done
 
-          scripts/config --file out/.config --disable CONFIG_TOUCHSCREEN_FOCALTECH_UPGRADE_FIRMWARE || true
-          scripts/config --file out/.config --disable CONFIG_TOUCHSCREEN_FOCALTECH_FIRMWARE_UPGRADE || true
+          # 2. Aktifkan SEMUA I/O Scheduler (legacy & blk-mq) yang ada di block/
+          for ios in $(grep -rhE '^\s*config\s+(MQ_)?IOSCHED_[A-Z0-9_]+' block/ 2>/dev/null | awk '{print "CONFIG_"$2}' | sort -u); do
+            scripts/config --file out/.config --enable "$ios"
+          done
+          scripts/config --file out/.config --enable CONFIG_CFQ_GROUP_IOSCHED || true
+          scripts/config --file out/.config --enable CONFIG_BFQ_GROUP_IOSCHED || true
+
+          # 3. Aktifkan SEMUA Compression Algorithm (ZRAM, Crypto, Ramdisk) & set default ZRAM ke LZ4
+          scripts/config --file out/.config --enable CONFIG_ZRAM
+          scripts/config --file out/.config --enable CONFIG_ZRAM_WRITEBACK || true
+          scripts/config --file out/.config --enable CONFIG_ZRAM_MEMORY_TRACKING || true
+          for comp in \
+            CONFIG_CRYPTO_LZ4 CONFIG_CRYPTO_LZ4HC CONFIG_CRYPTO_ZSTD \
+            CONFIG_CRYPTO_LZO CONFIG_CRYPTO_DEFLATE CONFIG_CRYPTO_842 \
+            CONFIG_ZRAM_DEF_COMP_LZ4 CONFIG_RD_LZ4 CONFIG_RD_ZSTD; do
+            scripts/config --file out/.config --enable "$comp" || true
+          done
+          scripts/config --file out/.config --set-str CONFIG_ZRAM_DEF_COMP "lz4" || true
+
+          # 4. Aktifkan SEMUA TCP Congestion Control Algorithm yang ada di net/ipv4/Kconfig
+          scripts/config --file out/.config --enable CONFIG_TCP_CONG_ADVANCED
+          for tcp in $(grep -rhE '^\s*config\s+TCP_CONG_[A-Z0-9_]+' net/ipv4/ 2>/dev/null | awk '{print "CONFIG_"$2}' | sort -u); do
+            scripts/config --file out/.config --enable "$tcp"
+          done
+          scripts/config --file out/.config --enable CONFIG_DEFAULT_BBR || true
+          scripts/config --file out/.config --set-str CONFIG_DEFAULT_TCP_CONG "bbr" || true
+
+          # Matikan WERROR agar warning compiler tidak menghentikan build
           scripts/config --file out/.config --disable CONFIG_WERROR || true
 
           # Sinkronkan .config secara otomatis tanpa prompt
@@ -77,41 +103,24 @@ jobs:
           export KBUILD_BUILD_USER=builder
           export KBUILD_BUILD_HOST=github-actions
 
-          MAKE_ARGS=(
-            -j$(nproc --all)
-            O=out
-            ARCH=arm64
-            CC=clang
-            CLANG_TRIPLE=aarch64-linux-gnu-
-            CROSS_COMPILE=aarch64-linux-gnu-
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
-            KCFLAGS="-Wno-error"
-          )
+          WARNING_FLAGS="-Wno-error -Wno-strict-prototypes -Wno-error=strict-prototypes -Wno-unused-but-set-variable -Wno-error=unused-but-set-variable"
 
-          # Jalankan kompilasi; jika gagal karena fw_sample.i hilang, buat dummy header otomatis
-          if ! make "${MAKE_ARGS[@]}"; then
-            echo "Build gagal pada percobaan pertama, memeriksa error fw_sample.i..."
-            MISSING_FW=$(find drivers/input/touchscreen -name "*focaltech*" -o -name "*fts*" 2>/dev/null | head -n 1)
-            if [ -n "$MISSING_FW" ]; then
-              FW_DIR=$(dirname "$MISSING_FW")
-              if [ ! -f "$FW_DIR/fw_sample.i" ]; then
-                echo "Membuat dummy fw_sample.i di $FW_DIR"
-                printf '/* dummy fw_sample.i */\nstatic unsigned char fts_fw_sample[] = { 0x00 };\n' > "$FW_DIR/fw_sample.i"
-                make "${MAKE_ARGS[@]}"
-              else
-                exit 1
-              fi
-            else
-              exit 1
-            fi
-          fi
+          make -j$(nproc --all) \
+            O=out \
+            ARCH=arm64 \
+            CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            KCFLAGS="$WARNING_FLAGS" \
+            CPPFLAGS="$WARNING_FLAGS"
 
       - name: Package Output Files
         if: always()
         run: |
           KDIR=$(cat /tmp/kernel_dir.txt)
           mkdir -p artifacts_out
-          for f in "$KDIR/out/arch/arm64/boot/Image.gz-dtb" "$KDIR/out/arch/arm64/boot/Image.gz" "$KDIR/out/arch/arm64/boot/dtbo.img"; do
+          for f in "$KDIR/out/arch/arm64/boot/Image.gz-dtb" "$KDIR/out/arch/arm64/boot/Image" "$KDIR/out/arch/arm64/boot/Image.gz" "$KDIR/out/arch/arm64/boot/dtbo.img"; do
             if [ -f "$f" ]; then
               cp -v "$f" artifacts_out/
             fi

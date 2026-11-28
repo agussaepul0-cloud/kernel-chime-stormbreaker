@@ -137,32 +137,32 @@ jobs:
           fi
 
           cat << 'EOF' > ak3_work/anykernel.sh
-### AnyKernel3 Ramdisk Mod Script
-## osm0sis @ xda-developers
+          ### AnyKernel3 Ramdisk Mod Script
+          ## osm0sis @ xda-developers
 
-properties() { '
-kernel.string=Stormbreaker Kernel - Redmi 9T (lime)
-do.devicecheck=1
-do.modules=0
-do.systemless=1
-do.cleanup=1
-do.cleanuponabort=0
-device.name1=lime
-device.name2=chime
-supported.versions=
-supported.patchlevels=
-'; }
+          properties() { '
+          kernel.string=Stormbreaker Kernel - Redmi 9T (lime)
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=lime
+          device.name2=chime
+          supported.versions=
+          supported.patchlevels=
+          '; }
 
-block=/dev/block/bootdevice/by-name/boot;
-is_slot_device=0;
-ramdisk_compression=auto;
-patch_vbmeta_flag=auto;
+          block=/dev/block/bootdevice/by-name/boot;
+          is_slot_device=0;
+          ramdisk_compression=auto;
+          patch_vbmeta_flag=auto;
 
-. tools/ak3-core.sh;
+          . tools/ak3-core.sh;
 
-dump_boot;
-write_boot;
-EOF
+          dump_boot;
+          write_boot;
+          EOF
 
           chmod 755 ak3_work/anykernel.sh
 

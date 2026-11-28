@@ -115,22 +115,65 @@ jobs:
             KCFLAGS="$WARNING_FLAGS" \
             CPPFLAGS="$WARNING_FLAGS"
 
-      - name: Package Output Files
-        if: always()
+      - name: Package AnyKernel3 Zip for Redmi 9T
         run: |
           KDIR=$(cat /tmp/kernel_dir.txt)
-          mkdir -p artifacts_out
-          for f in "$KDIR/out/arch/arm64/boot/Image.gz-dtb" "$KDIR/out/arch/arm64/boot/Image" "$KDIR/out/arch/arm64/boot/Image.gz" "$KDIR/out/arch/arm64/boot/dtbo.img"; do
+          mkdir -p artifacts_out ak3_work
+
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3_work
+          rm -rf ak3_work/.git
+
+          COPIED=0
+          for f in "$KDIR/out/arch/arm64/boot/Image.gz-dtb" "$KDIR/out/arch/arm64/boot/Image.gz" "$KDIR/out/arch/arm64/boot/dtbo.img"; do
             if [ -f "$f" ]; then
-              cp -v "$f" artifacts_out/
+              cp -v "$f" ak3_work/
+              COPIED=1
             fi
           done
-          ls -lh artifacts_out/ || true
+
+          if [ "$COPIED" -eq 0 ]; then
+            echo "File Image.gz-dtb / Image.gz / dtbo.img tidak ditemukan. Build kernel kemungkinan gagal."
+            exit 1
+          fi
+
+          cat << 'EOF' > ak3_work/anykernel.sh
+### AnyKernel3 Ramdisk Mod Script
+## osm0sis @ xda-developers
+
+properties() { '
+kernel.string=Stormbreaker Kernel - Redmi 9T (lime)
+do.devicecheck=1
+do.modules=0
+do.systemless=1
+do.cleanup=1
+do.cleanuponabort=0
+device.name1=lime
+device.name2=chime
+supported.versions=
+supported.patchlevels=
+'; }
+
+block=/dev/block/bootdevice/by-name/boot;
+is_slot_device=0;
+ramdisk_compression=auto;
+patch_vbmeta_flag=auto;
+
+. tools/ak3-core.sh;
+
+dump_boot;
+write_boot;
+EOF
+
+          chmod 755 ak3_work/anykernel.sh
+
+          (
+            cd ak3_work
+            zip -r9 ../artifacts_out/Stormbreaker-lime-AnyKernel3.zip . -x "*.git*"
+          )
+          ls -lh artifacts_out/
 
       - name: Upload Kernel Output
-        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Stormbreaker-Kernel
-          if-no-files-found: warn
-          path: artifacts_out/*
+          name: Stormbreaker-Kernel-lime-TWRP
+          path: artifacts_out/Stormbreaker-lime-AnyKernel3.zip

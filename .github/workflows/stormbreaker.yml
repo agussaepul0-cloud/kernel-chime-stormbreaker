@@ -31,8 +31,35 @@ jobs:
           export ARCH=arm64
           export SUBARCH=arm64
 
-          # Load defconfig yang sesuai di repo (arch/arm64/configs/vendor/lime-perf_defconfig)
-          make -j$(nproc --all) O=out ARCH=arm64 vendor/lime-perf_defconfig
+          DEFCONFIG_LOADED=""
+
+          if [ -f "arch/arm64/configs/vendor/lime-perf_defconfig" ]; then
+            if make -j$(nproc --all) O=out ARCH=arm64 vendor/lime-perf_defconfig; then
+              DEFCONFIG_LOADED="1"
+            fi
+          fi
+
+          if [ -z "$DEFCONFIG_LOADED" ] && [ -f "arch/arm64/configs/lime-perf_defconfig" ]; then
+            if make -j$(nproc --all) O=out ARCH=arm64 lime-perf_defconfig; then
+              DEFCONFIG_LOADED="1"
+            fi
+          fi
+
+          if [ -z "$DEFCONFIG_LOADED" ]; then
+            FOUND_CFG=$(find arch/arm64/configs -name "*lime*defconfig" -type f | head -n 1)
+            if [ -n "$FOUND_CFG" ]; then
+              REL_CFG="${FOUND_CFG#arch/arm64/configs/}"
+              echo "Memakai defconfig yang ditemukan: $REL_CFG"
+              make -j$(nproc --all) O=out ARCH=arm64 "$REL_CFG"
+              DEFCONFIG_LOADED="1"
+            fi
+          fi
+
+          if [ -z "$DEFCONFIG_LOADED" ]; then
+            echo "ERROR: Defconfig lime tidak ditemukan di arch/arm64/configs"
+            find arch/arm64/configs -maxdepth 3 -type f | sort
+            exit 1
+          fi
 
           # Nonaktifkan opsi upgrade firmware Focaltech jika ada
           for opt in $(grep -oiE 'CONFIG_[A-Z0-9_]*FOCALTECH[A-Z0-9_]*FIRMWARE[A-Z0-9_]*|CONFIG_[A-Z0-9_]*FIRMWARE[A-Z0-9_]*FOCALTECH[A-Z0-9_]*' out/.config 2>/dev/null | cut -d= -f1 | sort -u); do
